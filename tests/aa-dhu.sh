@@ -27,7 +27,6 @@ cat > "$TMP/t.c" <<'E2'
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>
-#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,7 +54,7 @@ static int read_small_file(const char *path, char *buf, size_t cap)
 	buf[n] = '\0';
 	return 0;
 }
-static void cpaac_log_ext(const char *fmt, ...) { va_list a; va_start(a, fmt); va_end(a); }
+static void cpaac_log_ext(const char *fmt, ...) { (void)fmt; }
 
 #include "sdr.inc"
 
