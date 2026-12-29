@@ -4,7 +4,7 @@ Notable changes to `addioCable` (wireless CarPlay and Android Auto for Linux Gen
 
 ## Unreleased
 
-- Experimental opt-in `aa-dhu-on` / `aa-dhu-off` USB markers for official Android Auto parked apps such as YouTube and Layby while stationary or charging (off by default, not car-verified yet, `#199`): replaces the make and model in the outgoing `ServiceDiscoveryResponse` with `Google` / `Desktop Head Unit`. Works only while Google accepts these names. Driving status and speed messages are never altered or held back; `tests/aa-dhu.sh` checks that they go out byte for byte.
+- Experimental opt-in `aa-dhu-on` / `aa-dhu-off` USB markers for official Android Auto parked apps such as YouTube and Layby while stationary or charging (off by default, not car-verified yet, `#199`): replaces the make and model in the outgoing `ServiceDiscoveryResponse` with `Google` / `Desktop Head Unit`. Works only while Google accepts these names. To test which names the phone reads, the marker may hold `car` (make/model) or `unit` (head_unit_make/model); empty means both. Driving status and speed messages are never altered or held back; `tests/aa-dhu.sh` checks that they go out byte for byte.
 
 ## v1.2.105-beta1 (2026-12-29)
 

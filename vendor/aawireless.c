@@ -4013,28 +4013,45 @@ static int aaw_rewrite_sdr(const uint8_t *in_proto, size_t in_len,
 #define AAW_DHU_MAKE  "Google"
 #define AAW_DHU_MODEL "Desktop Head Unit"
 
-/* Read once per ServiceDiscoveryResponse (one per session), so no cache is needed. */
-static int aaw_dhu_enabled(void)
+/* Which names to replace, to find out in a car which ones the phone reads (#199): the file holds
+ * "car" = make/model (2, 3), "unit" = head_unit_make/model (7, 8), anything else or nothing = both.
+ * In headunit_info that is 1, 2 and 5, 6. */
+#define AAW_DHU_CAR   1
+#define AAW_DHU_UNIT  2
+#define AAW_DHU_BOTH  (AAW_DHU_CAR | AAW_DHU_UNIT)
+
+/* 0 = off. Read once per ServiceDiscoveryResponse (one per session), so no cache is needed. */
+static int aaw_dhu_which(void)
 {
+	char v[16] = "";
+	const char *path = AAW_DHU_RUN_FILE;
 	if (access(AAW_CPAAC_OFF_FLAG, F_OK) == 0) return 0;
-	return access(AAW_DHU_RUN_FILE, F_OK) == 0 || access(AAW_DHU_OM_FILE, F_OK) == 0;
+	if (access(path, F_OK) != 0) {
+		path = AAW_DHU_OM_FILE;
+		if (access(path, F_OK) != 0) return 0;
+	}
+	if (read_small_file(path, v, sizeof(v)) != 0) return AAW_DHU_BOTH;
+	v[strcspn(v, " \t\r\n")] = '\0';
+	if (strcmp(v, "car") == 0) return AAW_DHU_CAR;
+	if (strcmp(v, "unit") == 0) return AAW_DHU_UNIT;
+	return AAW_DHU_BOTH;
 }
 
-/* Copies a message without the four name fields, then appends them with the DHU names. */
-static int aaw_dhu_put_names(const uint8_t *in, size_t in_len, const uint32_t names[4],
+/* Copies a message without the names to replace, then appends them with the DHU names. */
+static int aaw_dhu_put_names(const uint8_t *in, size_t in_len, const uint32_t names[4], int which,
 			     uint32_t info_field, PbBuf *out)
 {
 	size_t pos = 0;
 	PbField f;
 	int rc;
 	while ((rc = pb_next(in, in_len, &pos, &f)) > 0) {
-		if (f.field == names[0] || f.field == names[1] ||
-		    f.field == names[2] || f.field == names[3]) continue;
+		if ((which & AAW_DHU_CAR) && (f.field == names[0] || f.field == names[1])) continue;
+		if ((which & AAW_DHU_UNIT) && (f.field == names[2] || f.field == names[3])) continue;
 		if (info_field != 0 && f.field == info_field && f.wt == 2) {
 			static const uint32_t info_names[4] = { 1, 2, 5, 6 };
 			PbBuf info;
 			pb_buf_init(&info);
-			if (aaw_dhu_put_names(f.bytes, f.blen, info_names, 0, &info) != 0) {
+			if (aaw_dhu_put_names(f.bytes, f.blen, info_names, which, 0, &info) != 0) {
 				pb_buf_free(&info);
 				return -1;
 			}
@@ -4046,6 +4063,7 @@ static int aaw_dhu_put_names(const uint8_t *in, size_t in_len, const uint32_t na
 	}
 	if (rc < 0) return -1;
 	for (int i = 0; i < 4; i++) {
+		if (!(which & (i < 2 ? AAW_DHU_CAR : AAW_DHU_UNIT))) continue;
 		const char *v = (i & 1) ? AAW_DHU_MODEL : AAW_DHU_MAKE;
 		pb_buf_bytes(out, names[i], (const uint8_t *)v, strlen(v));
 	}
@@ -4053,7 +4071,7 @@ static int aaw_dhu_put_names(const uint8_t *in, size_t in_len, const uint32_t na
 }
 
 /* in_proto: ServiceDiscoveryResponse without its 2-byte message id; *out_frame: with it (free()). */
-static int aaw_rewrite_sdr_dhu(const uint8_t *in_proto, size_t in_len,
+static int aaw_rewrite_sdr_dhu(const uint8_t *in_proto, size_t in_len, int which,
 			       uint8_t **out_frame, size_t *out_frame_len)
 {
 	static const uint8_t sdr_hdr[2] = { 0x00, 0x06 };
@@ -4063,7 +4081,7 @@ static int aaw_rewrite_sdr_dhu(const uint8_t *in_proto, size_t in_len,
 	*out_frame_len = 0;
 	pb_buf_init(&top);
 	pb_buf_put(&top, sdr_hdr, sizeof(sdr_hdr));
-	if (aaw_dhu_put_names(in_proto, in_len, top_names, 17, &top) != 0) {
+	if (aaw_dhu_put_names(in_proto, in_len, top_names, which, 17, &top) != 0) {
 		pb_buf_free(&top);
 		return -1;
 	}
@@ -4259,10 +4277,13 @@ void _ZN13MessageRouter13queueOutgoingEhPvm(void *router, uint8_t ch, void *buf,
 	if (ch == 0 && buf != NULL && len >= 4) {
 		const uint8_t *u8 = (const uint8_t *)buf;
 		if (u8[0] == 0x00 && u8[1] == 0x06) {
-			if (aaw_dhu_enabled()) {
+			int dhu_which = aaw_dhu_which();
+			if (dhu_which != 0) {
 				size_t dhu_len = 0;
-				if (aaw_rewrite_sdr_dhu(u8 + 2, len - 2, &dhu, &dhu_len) == 0) {
-					cpaac_log_ext("aaw-dhu: head unit reported as " AAW_DHU_MAKE " / " AAW_DHU_MODEL " (%zu->%zu B)",
+				if (aaw_rewrite_sdr_dhu(u8 + 2, len - 2, dhu_which, &dhu, &dhu_len) == 0) {
+					cpaac_log_ext("aaw-dhu: head unit reported as " AAW_DHU_MAKE " / " AAW_DHU_MODEL " (fields: %s, %zu->%zu B)",
+						      dhu_which == AAW_DHU_CAR ? "car 2+3" :
+						      dhu_which == AAW_DHU_UNIT ? "unit 7+8" : "both",
 						      len, dhu_len);
 					buf = dhu;
 					len = dhu_len;
