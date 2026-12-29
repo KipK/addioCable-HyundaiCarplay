@@ -2,6 +2,10 @@
 
 Notable changes to `addioCable` (wireless CarPlay and Android Auto for Linux Gen5W_L head units). Older entries are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## Unreleased
+
+- Experimental opt-in `aa-dhu-on` / `aa-dhu-off` USB markers for official Android Auto parked apps such as YouTube and Layby while stationary or charging (off by default, not car-verified yet, `#199`): replaces the make and model in the outgoing `ServiceDiscoveryResponse` with `Google` / `Desktop Head Unit`. Works only while Google accepts these names. Driving status and speed messages are never altered or held back; `tests/aa-dhu.sh` checks that they go out byte for byte.
+
 ## v1.2.105-beta1 (2026-12-29)
 
 - Experimental opt-in MAX20037 SDP reconfiguration for direct-plugged USB Wi-Fi adapters on Wi-Fi-less units (`max20037-sdp-on` / `max20037-sdp-off` USB markers, off by default, `ioniqApp#136`): switches the front USB port's Maxim MAX20037 from stock BC1.2 CDP (`0x4c`) to pure High-Speed SDP pass-through (`0x0c`) with a 1 s VBUS cold-cycle once per boot before loading the USB Wi-Fi driver. Skips automatically if USB storage is attached and restores CDP (`0x4c`) after 6 s if no supported USB Wi-Fi adapter enumerates so direct-plugged phones keep 1.5 A charging.

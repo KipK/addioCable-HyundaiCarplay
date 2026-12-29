@@ -68,6 +68,12 @@
 #ifndef AAW_RECONN_FILE
 #define AAW_RECONN_FILE       CPAAC_RUNDIR "/aa.reconn"
 #endif
+#ifndef AAW_DHU_RUN_FILE
+#define AAW_DHU_RUN_FILE      CPAAC_RUNDIR "/aa.dhu"
+#endif
+#ifndef AAW_DHU_OM_FILE
+#define AAW_DHU_OM_FILE       "/rw_data/om/iap2/aa_dhu"
+#endif
 #define AAW_DPI_MIN 80
 #define AAW_DPI_MAX 400
 
@@ -3994,6 +4000,79 @@ static int aaw_rewrite_sdr(const uint8_t *in_proto, size_t in_len,
 }
 /* ---- end of Issue #148 DPI + unified SDR rewriter ---- */
 
+/* ---- Issue #199: opt-in Desktop Head Unit (DHU) names for official parked apps ----
+ * Android Auto on the phone offers its parked apps (YouTube, Layby) only to head units it knows, or to
+ * a developer head unit: make "Google", model "Desktop Head Unit". With AAW_DHU_RUN_FILE or
+ * AAW_DHU_OM_FILE present, the names in the outgoing ServiceDiscoveryResponse are replaced:
+ *   make(2), model(3), head_unit_make(7), head_unit_model(8)      what libreceiver-lib.so sends
+ *   headunit_info(17) { make(1), model(2), head_unit_make(5), head_unit_model(6) }
+ *                                   newer schema: rewritten only if present, never added
+ * All else (services, year, vehicle_id, software versions) stays bit-for-bit.
+ * Parked use only: this block must never alter or hold back a driving status or speed message, with
+ * which the car (sendDrivingData, setSpeedData) makes the phone block video as soon as it moves. */
+#define AAW_DHU_MAKE  "Google"
+#define AAW_DHU_MODEL "Desktop Head Unit"
+
+/* Read once per ServiceDiscoveryResponse (one per session), so no cache is needed. */
+static int aaw_dhu_enabled(void)
+{
+	if (access(AAW_CPAAC_OFF_FLAG, F_OK) == 0) return 0;
+	return access(AAW_DHU_RUN_FILE, F_OK) == 0 || access(AAW_DHU_OM_FILE, F_OK) == 0;
+}
+
+/* Copies a message without the four name fields, then appends them with the DHU names. */
+static int aaw_dhu_put_names(const uint8_t *in, size_t in_len, const uint32_t names[4],
+			     uint32_t info_field, PbBuf *out)
+{
+	size_t pos = 0;
+	PbField f;
+	int rc;
+	while ((rc = pb_next(in, in_len, &pos, &f)) > 0) {
+		if (f.field == names[0] || f.field == names[1] ||
+		    f.field == names[2] || f.field == names[3]) continue;
+		if (info_field != 0 && f.field == info_field && f.wt == 2) {
+			static const uint32_t info_names[4] = { 1, 2, 5, 6 };
+			PbBuf info;
+			pb_buf_init(&info);
+			if (aaw_dhu_put_names(f.bytes, f.blen, info_names, 0, &info) != 0) {
+				pb_buf_free(&info);
+				return -1;
+			}
+			pb_buf_bytes(out, info_field, info.data, info.len);
+			pb_buf_free(&info);
+			continue;
+		}
+		pb_buf_put(out, in + f.raw_off, f.raw_len);
+	}
+	if (rc < 0) return -1;
+	for (int i = 0; i < 4; i++) {
+		const char *v = (i & 1) ? AAW_DHU_MODEL : AAW_DHU_MAKE;
+		pb_buf_bytes(out, names[i], (const uint8_t *)v, strlen(v));
+	}
+	return out->oom ? -1 : 0;
+}
+
+/* in_proto: ServiceDiscoveryResponse without its 2-byte message id; *out_frame: with it (free()). */
+static int aaw_rewrite_sdr_dhu(const uint8_t *in_proto, size_t in_len,
+			       uint8_t **out_frame, size_t *out_frame_len)
+{
+	static const uint8_t sdr_hdr[2] = { 0x00, 0x06 };
+	static const uint32_t top_names[4] = { 2, 3, 7, 8 };
+	PbBuf top;
+	*out_frame = NULL;
+	*out_frame_len = 0;
+	pb_buf_init(&top);
+	pb_buf_put(&top, sdr_hdr, sizeof(sdr_hdr));
+	if (aaw_dhu_put_names(in_proto, in_len, top_names, 17, &top) != 0) {
+		pb_buf_free(&top);
+		return -1;
+	}
+	*out_frame = top.data;
+	*out_frame_len = top.len;
+	return 0;
+}
+/* ---- end of DHU identity ---- */
+
 /* ---- Issue #149: Wireless Android Auto cold-boot & live Split-Screen sync ----
  * On Gen5W_L (260128/260820), AppProjection starts with CCommonData::m_bAndroidAutoSS (+0xb5) = 0
  * and calls CAAPCtrlBase::initProjection() (0x8cf20) before Standby completes, so VideoSink
@@ -4176,9 +4255,22 @@ void _ZN13MessageRouter13queueOutgoingEhPvm(void *router, uint8_t ch, void *buf,
 		return;
 	}
 
+	uint8_t *dhu = NULL;	/* the frame with the DHU names; the EV/DPI rewrite below then works on it */
 	if (ch == 0 && buf != NULL && len >= 4) {
 		const uint8_t *u8 = (const uint8_t *)buf;
 		if (u8[0] == 0x00 && u8[1] == 0x06) {
+			if (aaw_dhu_enabled()) {
+				size_t dhu_len = 0;
+				if (aaw_rewrite_sdr_dhu(u8 + 2, len - 2, &dhu, &dhu_len) == 0) {
+					cpaac_log_ext("aaw-dhu: head unit reported as " AAW_DHU_MAKE " / " AAW_DHU_MODEL " (%zu->%zu B)",
+						      len, dhu_len);
+					buf = dhu;
+					len = dhu_len;
+					u8 = dhu;
+				} else {
+					cpaac_log_ext("aaw-dhu: ServiceDiscoveryResponse not understood, sent unchanged");
+				}
+			}
 			int sdr_1080p = aaw_sdr_scan_has_1080p(u8 + 2, len - 2);
 			if (sdr_1080p >= 0) {
 				__atomic_store_n(&g_aa_sdr_has_1080p, sdr_1080p, __ATOMIC_RELEASE);
@@ -4190,6 +4282,7 @@ void _ZN13MessageRouter13queueOutgoingEhPvm(void *router, uint8_t ch, void *buf,
 			}
 			if (!do_ev && custom_dpi <= 0) {
 				fn(router, ch, buf, len);
+				free(dhu);
 				return;
 			}
 
@@ -4251,12 +4344,14 @@ void _ZN13MessageRouter13queueOutgoingEhPvm(void *router, uint8_t ch, void *buf,
 				fn(router, 0, rewritten, rewritten_len);
 				g_ev_reentry--;
 				free(rewritten);
+				free(dhu);
 				return;
 			}
 		}
 	}
 
 	fn(router, ch, buf, len);
+	free(dhu);
 
 	/* Piggyback periodic 0x8003 SensorBatch updates on GAL's own MessageRouter thread */
 	if (ch != 0 && __atomic_load_n(&g_aa_ev_active_fast, __ATOMIC_ACQUIRE) && aa_ev_enabled()) {

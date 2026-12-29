@@ -53,6 +53,7 @@ After the car runs your action, it automatically renames the file to `<name>.don
 ├── frames-on / -off    live A/B toggle for exact-frame playout timeline (default: on)
 ├── delay-on / -off     live A/B toggle for snd_pcm_delay 500 ms EMA (default: on)
 ├── aa-precond-on / -off  live: battery preconditioning on the way to a fast charger in Google Maps (default: off)
+├── aa-dhu-on / -off    live, experimental: Desktop Head Unit names for official Android Auto parked apps, stationary only (default: off)
 ├── ht40-on / -off      pin 5 GHz AP to 40 MHz HT40 ch 149+153 (default on .EUR. units; avoids 5.8 GHz DSRC toll beacons)
 ├── vht80-on / -off     pin 5 GHz AP to 80 MHz VHT80 ch 149/80
 ├── corners-on / -off   live: square CarPlay picture, no black rounded corners (default: off)
