@@ -2,6 +2,10 @@
 
 Notable changes to `addioCable` (wireless CarPlay and Android Auto for Linux Gen5W_L head units). Older entries are in [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md).
 
+## Unreleased
+
+- `aa-dhu-on` now replaces only the car's `make` and `model` (fields 2 and 3), which is what YouTube needs in a test on an IONIQ 5 (`#199`); the head unit names (7 and 8) stay the car's. The `car` / `unit` words in the marker, meant for that test, are gone. If an app does not appear, forget the car in Android Auto on the phone and pair again: the phone can keep its earlier answer.
+
 ## v1.2.105-beta6 (2026-12-29)
 
 - Wireless CarPlay 5 GHz Wi-Fi restoration (`#197`, `#115`): restores `40 MHz VHT` (`p2p_go_ht40=1` + `p2p_go_vht=1`, `bw_cap=0x3`, `vhtmode=1`) as the automatic default on European units (keeping `80 MHz VHT` outside Europe and explicit `20 MHz` via `no_vht`), fixes `ht40`/`vht80` vs `no_vht` precedence, makes `ampdu_lowlat` opt-in, and drops subnet-wide `rto_min 180ms` while keeping Android Auto `:5288` socket-level scan resilience.

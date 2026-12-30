@@ -2277,9 +2277,8 @@ audio_bind(){
     L "cluster/HUD TBT source: onboard nav (tbt_onboard)"
   fi
   if [ -f "$OM/iap2/aa_dhu" ]; then
-    cp "$OM/iap2/aa_dhu" "$R/aa.dhu"; chmod 644 "$R/aa.dhu"; chsmack -a '*' "$R/aa.dhu" 2>/dev/null
-    _dhu_v=$(tr -d '\r\n' < "$R/aa.dhu" 2>/dev/null || true)
-    L "Android Auto head unit names: Google / Desktop Head Unit (aa.dhu: ${_dhu_v:-both})"
+    : > "$R/aa.dhu"; chmod 644 "$R/aa.dhu"; chsmack -a '*' "$R/aa.dhu" 2>/dev/null
+    L "Android Auto car names: Google / Desktop Head Unit (aa.dhu)"
   fi
   _aadpi=""; _aadpi_src=""
   for _dpf in /rw_data/ioniqapp/aa_dpi "$OM/iap2/aa_dpi"; do

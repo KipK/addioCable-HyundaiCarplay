@@ -44,8 +44,7 @@
 #   aa-dpi-stock / aa-dpi-default / aa-dpi-off  restore stock Android Auto DPI (240) -> live reconnect
 #   aa-dhu-on/off  experimental: report the car to Android Auto as Google's Desktop Head Unit, for official parked apps
 #                  (YouTube, Layby) while stationary; driving restrictions are not touched (off by default; kept across
-#                  boots) -> live reconnect. To test which names the phone reads, write one word into aa-dhu-on:
-#                  car (make/model) or unit (head_unit_make/model); empty = both
+#                  boots) -> live reconnect.
 #   corners-on     live: ask the phone for a square CarPlay picture, no black rounded corners (cornerMasks)
 #   corners-viewarea / corners-mask  live: the same plus a view area / plus the phone's mask feature
 #   corners-off    live: back to the phone's own rounded corners (default)
@@ -609,7 +608,7 @@ if [ "$_want_collect" = 1 ]; then
 			echo "== display override =="; ls -l /rw_data/om/iap2/display.conf /rw_data/om/iap2/display_stock 2>&1; cat /rw_data/om/iap2/display.conf 2>&1; echo "-- staged --"; cat /run/iap2bt/cpaac.display 2>&1
 			echo "== display corners =="; cat /rw_data/om/iap2/corners.conf 2>&1; echo "-- staged --"; cat /run/iap2bt/cpaac.corners 2>&1; grep -a 'corners:' /run/iap2bt/cpaac.log 2>/dev/null | tail -3
 			echo "== aa dpi =="; ls -l /rw_data/ioniqapp/aa_dpi /rw_data/om/iap2/aa_dpi /run/iap2bt/aa.dpi 2>&1; cat /rw_data/ioniqapp/aa_dpi /rw_data/om/iap2/aa_dpi /run/iap2bt/aa.dpi 2>&1; grep -a 'aaw-dpi:' /run/iap2bt/cpaac.log 2>/dev/null | tail -3
-			echo "== aa dhu =="; ls -l /rw_data/om/iap2/aa_dhu /run/iap2bt/aa.dhu 2>&1; cat /run/iap2bt/aa.dhu 2>&1; grep 'aaw-dhu:' /run/iap2bt/cpaac.log 2>/dev/null | tail -3
+			echo "== aa dhu =="; ls -l /rw_data/om/iap2/aa_dhu /run/iap2bt/aa.dhu 2>&1; grep 'aaw-dhu:' /run/iap2bt/cpaac.log 2>/dev/null | tail -3
 			echo "-- descriptor --"; grep -a 'screenDisplay' /run/iap2bt/cpaac.log 2>/dev/null | tail -3; grep -a 'display override' /rw_data/om/iap2-bridge-boot.log 2>/dev/null | tail -2
 			echo "== wifi ch_switch =="; dmesg 2>/dev/null | grep -iE 'ch_switch|WLC_E_|deauth|disassoc|AP/GO' | tail -30
 			echo "== hostapd chanspec =="; grep -aE 'chanspec|obss|glitch|badplcp|knoise' /rw_data/om/iap2-ap.log 2>/dev/null | tail -20
@@ -841,19 +840,16 @@ fi
 
 # Android Auto: the names of Google's Desktop Head Unit instead of the car's (vendor/aawireless.c)
 if has_marker aa-dhu-on || has_marker aa-dhu-off; then
-	_dhu_v=""
-	has_marker aa-dhu-on && _dhu_v=$(tr -d ' \t\r' < "$(find_marker aa-dhu-on)" | tr 'A-Z' 'a-z' | head -n 1)
-	case "$_dhu_v" in ''|car|unit) ;; *) log "aa-dhu-on: '$_dhu_v' is not car or unit - both names are used"; _dhu_v="" ;; esac
 	if has_marker aa-dhu-off; then
 		rm -f /rw_data/om/iap2/aa_dhu /run/iap2bt/aa.dhu
 		log "aa-dhu: off (live wireless AA reconnect triggered)"
 	else
 		mkdir -p /rw_data/om/iap2
-		printf '%s\n' "$_dhu_v" > /rw_data/om/iap2/aa_dhu; open_smack /rw_data/om/iap2/aa_dhu
-		if [ -d /run/iap2bt ]; then printf '%s\n' "$_dhu_v" > /run/iap2bt/aa.dhu; open_smack /run/iap2bt/aa.dhu; fi
-		log "aa-dhu: on, names: ${_dhu_v:-both} (live wireless AA reconnect triggered)"
+		: > /rw_data/om/iap2/aa_dhu; open_smack /rw_data/om/iap2/aa_dhu
+		if [ -d /run/iap2bt ]; then : > /run/iap2bt/aa.dhu; open_smack /run/iap2bt/aa.dhu; fi
+		log "aa-dhu: on (live wireless AA reconnect triggered)"
 	fi
-	if [ -d /run/iap2bt ]; then echo "dhu$_dhu_v" > /run/iap2bt/aa.reconn; open_smack /run/iap2bt/aa.reconn; fi
+	if [ -d /run/iap2bt ]; then echo dhu > /run/iap2bt/aa.reconn; open_smack /run/iap2bt/aa.reconn; fi
 	consume_marker aa-dhu-on; consume_marker aa-dhu-off
 	end_unless_deploy
 fi

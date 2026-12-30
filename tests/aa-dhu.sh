@@ -20,7 +20,7 @@ grep -q '^/\* ---- end of DHU identity' "$TMP/sdr.inc" || fail "DHU block not fo
 awk '/^void _ZN13MessageRouter13queueOutgoingEhPvm\(/ { on = 1 }
      on && /Piggyback periodic 0x8003/ { print "}"; exit }
      on { print }' "$SRC" > "$TMP/queue.inc"
-grep -q 'aaw_dhu_which()' "$TMP/queue.inc" || fail "queueOutgoing does not use the DHU names"
+grep -q 'aaw_dhu_enabled()' "$TMP/queue.inc" || fail "queueOutgoing does not use the DHU names"
 
 cat > "$TMP/t.c" <<'E2'
 #define _GNU_SOURCE
@@ -130,7 +130,7 @@ static void same_rest(const uint8_t *a, size_t al, const uint8_t *b, size_t bl, 
 {
 	size_t pa = 0, pb = 0; PbField fa, fb; int ra, rb;
 	for (;;) {
-#define NAME(x) (top ? (x == 2 || x == 3 || x == 7 || x == 8) : (x == 1 || x == 2 || x == 5 || x == 6))
+#define NAME(x) (top ? (x == 2 || x == 3) : (x == 1 || x == 2))
 		do ra = pb_next(a, al, &pa, &fa); while (ra > 0 && NAME(fa.field));
 		do rb = pb_next(b, bl, &pb, &fb); while (rb > 0 && NAME(fb.field));
 		assert(ra >= 0 && ra == rb);
@@ -146,14 +146,12 @@ static void want_dhu(const uint8_t *p, size_t len, int info)
 	assert(len > 2 && p[0] == 0 && p[1] == 6);
 	p += 2; len -= 2;
 	want_str(p, len, 2, "Google"); want_str(p, len, 3, "Desktop Head Unit");
-	want_str(p, len, 7, "Google"); want_str(p, len, 8, "Desktop Head Unit");
 	want_str(p, len, 4, "2022"); want_str(p, len, 5, "id-123");
 	size_t pos = 0; PbField f; int seen = 0;
 	while (pb_next(p, len, &pos, &f) > 0) {
 		if (f.field != 17) continue;
 		seen++;
 		want_str(f.bytes, f.blen, 1, "Google"); want_str(f.bytes, f.blen, 2, "Desktop Head Unit");
-		want_str(f.bytes, f.blen, 5, "Google"); want_str(f.bytes, f.blen, 6, "Desktop Head Unit");
 		want_str(f.bytes, f.blen, 4, "id-123");
 	}
 	assert(seen == info);
@@ -172,7 +170,7 @@ int main(void)
 	for (int names = 0; names < 2; names++) for (int info = 0; info < 2; info++) {
 		uint8_t *out; size_t n;
 		make_sdr(&b, names, info);
-		assert(aaw_rewrite_sdr_dhu(b.data + 2, b.len - 2, AAW_DHU_BOTH, &out, &n) == 0);
+		assert(aaw_rewrite_sdr_dhu(b.data + 2, b.len - 2, &out, &n) == 0);
 		want_dhu(out, n, info);
 		same_rest(b.data + 2, b.len - 2, out + 2, n - 2, 1);
 		free(out);
@@ -201,29 +199,6 @@ int main(void)
 		same_rest(g_sent + 2, g_sent_len - 2, both + 2, both_len - 2, 1);
 		g_ev_on = 0; unlink(AAW_DPI_RUN_FILE);
 		pb_buf_free(&b);
-	}
-
-	/* one pair of names only: the other one stays the car's, or stays away */
-	for (int unit = 0; unit < 2; unit++) for (int run = 0; run < 2; run++) {
-		const char *on = "Google", *onm = "Desktop Head Unit";
-		FILE *f = fopen(run ? AAW_DHU_RUN_FILE : AAW_DHU_OM_FILE, "w");
-		assert(f); fputs(unit ? "unit\n" : "car\r\n", f); fclose(f);
-		if (run) touch(AAW_DHU_OM_FILE);	/* the live file wins */
-		make_sdr(&b, 1, 1); send_sdr(&b);
-		const uint8_t *p = g_sent + 2; size_t n = g_sent_len - 2;
-		want_str(p, n, 2, unit ? "Hyundai" : on); want_str(p, n, 3, unit ? "IONIQ 5" : onm);
-		want_str(p, n, 7, unit ? on : "LGE"); want_str(p, n, 8, unit ? onm : "Gen5W");
-		size_t pos = 0; PbField hi; int seen = 0;
-		while (pb_next(p, n, &pos, &hi) > 0) {
-			if (hi.field != 17) continue;
-			seen++;
-			want_str(hi.bytes, hi.blen, 1, unit ? "Hyundai" : on); want_str(hi.bytes, hi.blen, 2, unit ? "IONIQ 5" : onm);
-			want_str(hi.bytes, hi.blen, 5, unit ? on : "LGE"); want_str(hi.bytes, hi.blen, 6, unit ? onm : "Gen5W");
-		}
-		assert(seen == 1);
-		same_rest(b.data + 2, b.len - 2, p, n, 1);
-		pb_buf_free(&b);
-		unlink(AAW_DHU_RUN_FILE); unlink(AAW_DHU_OM_FILE);
 	}
 
 	/* a broken message goes out as it is; other messages and channels are not looked at */
@@ -279,13 +254,7 @@ stick aa-dhu-off
 [ ! -e "$TMP/rw/om/iap2/aa_dhu" ] && [ ! -e "$TMP/run/iap2bt/aa.dhu" ] && [ -f "$TMP/usb/aa-dhu-off.done" ] || fail "aa-dhu-off"
 stick aa-dhu-on.txt
 [ -f "$TMP/rw/om/iap2/aa_dhu" ] || fail "aa-dhu-on.txt"
-for v in car unit; do
-	stick aa-dhu-on.txt "$(printf '%s\r\nx' "$v")"
-	[ "$(cat "$TMP/rw/om/iap2/aa_dhu")" = $v ] && [ "$(cat "$TMP/run/iap2bt/aa.dhu")" = $v ] || fail "aa-dhu-on with $v"
-done
-stick aa-dhu-on Car; [ "$(cat "$TMP/run/iap2bt/aa.dhu")" = car ] || fail "aa-dhu-on with Car"
-stick aa-dhu-on typo; [ -z "$(cat "$TMP/run/iap2bt/aa.dhu")" ] || fail "aa-dhu-on with a typo"
-grep -q "'typo' is not car or unit" "$TMP/usb/CONTROL.log" || fail "a typo is not in CONTROL.log"
-stick aa-dhu-on; [ -z "$(cat "$TMP/rw/om/iap2/aa_dhu")" ] || fail "empty aa-dhu-on keeps the old names"
+stick aa-dhu-on unit	# a word from the test build is of no effect any more
+[ -f "$TMP/rw/om/iap2/aa_dhu" ] && [ ! -s "$TMP/run/iap2bt/aa.dhu" ] || fail "aa-dhu-on with a word"
 grep -q 'aa_dhu" \]' "$ROOT/templates/iap2_bridge.sh.in" || fail "not set again at boot"
 echo "PASS: aa-dhu (names replaced, all else unchanged, with EV + DPI, off = same bytes, driving status and speed untouched, markers)"
